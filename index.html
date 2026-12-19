@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>볼파인더</title>
+<meta name="theme-color" content="#0d3b2a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;--g:#0d3b2a;--g2:#1b5e43;--y:#ffd400;--bg:light-dark(#ffffff,#0f1f18);--ink:light-dark(#10231b,#eef5f1);--mute:light-dark(#53665d,#a9bdb3);--line:light-dark(#dfe7e3,#24392f);--chip:light-dark(#eef3f0,#183126)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans KR",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;color:inherit;border:0;border-radius:12px;min-height:44px;padding:0 14px;cursor:pointer;background:var(--chip)}
+button:focus-visible{outline:3px solid var(--y);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:var(--g);color:#fff}
+header b{font-weight:800;font-size:19px;margin-right:auto}
+header button{background:transparent;color:#fff;min-height:36px;padding:0 8px}
+.pill{font-size:13px;padding:3px 9px;border-radius:99px;background:#ffffff22;white-space:nowrap}
+.pill.ok{background:#2fae6b}.pill.warn{background:#c98a00}.pill.bad{background:#c0392b}
+#map{flex:1;min-height:180px;background:#26332c}
+#sheet{max-height:50dvh;overflow-y:auto;padding:14px 16px;padding-bottom:max(16px,env(safe-area-inset-bottom));border-top:4px solid var(--y)}
+.view[hidden],#aim[hidden]{display:none!important}
+h1{font-size:24px;line-height:1.2;margin:2px 0 6px}
+h2{font-size:17px;margin:14px 0 8px}
+.sub{color:var(--mute);font-size:14px;margin:4px 0 10px}
+.big{width:100%;min-height:54px;font-size:17px;font-weight:800;background:var(--g);color:#fff;margin:6px 0}
+.accent{background:var(--y);color:#10231b}
+.ghost{background:transparent;border:2px solid var(--line)}
+.link{background:transparent;color:var(--mute);text-decoration:underline;min-height:40px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.row h2{margin:0}
+.lab{display:block;font-size:14px;font-weight:600;margin:12px 0 6px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+.chips button{flex:none;display:flex;flex-direction:column;justify-content:center;line-height:1.15;min-width:58px;padding:6px 10px}
+.chips small{font-size:13px;color:var(--mute)}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{flex:1 1 auto;font-size:15px}
+.chips .on,.seg .on{background:var(--g2);color:#fff}
+.chips .on small{color:#d6eee2}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:6px}
+.find{display:flex;align-items:center;gap:16px}
+#arrow{width:110px;height:110px;flex:none;fill:var(--y);stroke:var(--g);stroke-width:3}
+#arrow.off{fill:var(--line)}
+.huge{font-size:42px;font-weight:800;line-height:1}
+.adj{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:12px 0 2px;font-size:14px}
+.adj span{font-weight:600;margin-left:4px}
+.adj button{min-height:40px;padding:0 10px;font-size:14px}
+#hist{list-style:none;padding:0;margin:0}
+#hist li{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+#hist li div{flex:1}
+#hist small{display:block;color:var(--mute);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td{padding:6px 4px;border-bottom:1px solid var(--line)}
+td input{width:84px;font:inherit;font-size:16px;padding:6px 8px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+#aim{position:fixed;inset:0;z-index:2000;background:#000;color:#fff}
+#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cross{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border:3px solid var(--y);border-radius:50%}
+.cross::before,.cross::after{content:"";position:absolute;background:var(--y)}
+.cross::before{left:50%;top:-30px;bottom:-30px;width:3px;margin-left:-1.5px}
+.cross::after{top:50%;left:-30px;right:-30px;height:3px;margin-top:-1.5px}
+.aimTop,.aimBot{position:absolute;left:0;right:0;padding:16px;text-align:center;background:#000a}
+.aimTop{top:0;padding-top:max(16px,env(safe-area-inset-top))}
+.aimBot{bottom:0;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.aimTop .sub{color:#ddd}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;max-width:92vw;background:#10231bee;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s}
+#toast.show{opacity:1}
+.tee{background:#fff;border:4px solid var(--g);border-radius:50%}
+.flag i{position:absolute;left:2px;bottom:0;width:3px;height:38px;background:#fff;box-shadow:0 0 2px #000}
+.flag i::after{content:"";position:absolute;left:3px;top:0;border-left:24px solid var(--y);border-top:9px solid transparent;border-bottom:9px solid transparent}
+@media (prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <b>볼파인더</b>
+  <span id="gpsStat" class="pill">GPS 대기</span>
+  <span id="cmpStat" class="pill">나침반 대기</span>
+  <button id="btnSet" aria-label="설정">설정</button>
+</header>
+<div id="map"></div>
+<section id="sheet">
+  <div id="vHome" class="view">
+    <h1>공이 사라지면, 방향부터 찍으세요</h1>
+    <p class="sub">치기 전에 기록을 시작하고, 공이 사라진 쪽으로 핸드폰을 겨누면 떨어졌을 범위를 지도에 그려 드려요.</p>
+    <button id="btnStart" class="big">샷 기록 시작</button>
+    <button id="btnCache" class="ghost" style="width:100%">이 근처 위성 지도 저장 (전파 약한 곳 대비)</button>
+    <h2>최근 샷</h2>
+    <ul id="hist"></ul>
+  </div>
+
+  <div id="vShot" class="view" hidden>
+    <div class="row"><h2>샷 정보</h2><button id="btnCancel" class="link">취소</button></div>
+    <label class="lab">클럽 (평소 캐리 거리)</label>
+    <div id="clubs" class="chips"></div>
+    <label class="lab">타구감</label>
+    <div id="contact" class="seg"></div>
+    <label class="lab">휘어짐</label>
+    <div id="curve" class="seg"></div>
+    <label class="lab">떨어진 곳</label>
+    <div id="lie" class="seg"></div>
+    <button id="btnAim" class="big">공이 사라진 방향 겨누기</button>
+    <p id="aimInfo" class="sub">카메라 십자선을 공이 마지막으로 보인 곳에 맞추면 돼요.</p>
+    <button id="btnGo" class="big accent" disabled>찾으러 가기</button>
+  </div>
+
+  <div id="vFind" class="view" hidden>
+    <div class="find">
+      <svg id="arrow" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 6 L82 84 L50 66 L18 84 Z"/></svg>
+      <div><div id="fDist" class="huge">-- m</div><div id="fState" class="sub">위치를 기다리는 중</div></div>
+    </div>
+    <div class="adj">
+      <span>방향</span><button data-a="-2">왼쪽 2°</button><button data-a="2">오른쪽 2°</button>
+      <span>거리</span><button data-d="-10">-10m</button><button data-d="10">+10m</button>
+    </div>
+    <p class="sub">지도의 노란 깃발을 끌어서 직접 옮길 수도 있어요.</p>
+    <button id="btnFound" class="big accent">찾았어요 (지금 내 위치)</button>
+    <div class="two"><button id="btnLost" class="ghost">못 찾았어요</button><button id="btnEdit" class="ghost">샷 정보 수정</button></div>
+    <button id="btnHome" class="link">처음으로</button>
+  </div>
+
+  <div id="vSet" class="view" hidden>
+    <div class="row"><h2>설정</h2><button id="btnSetClose" class="link">닫기</button></div>
+    <p class="sub">클럽별 평소 캐리 거리(미터)를 맞춰 두면 예측이 정확해져요. 공을 찾을 때마다 실제 거리로 자동 보정도 해요.</p>
+    <table><tbody id="clubTable"></tbody></table>
+    <p id="calInfo" class="sub"></p>
+    <h2>나침반이 이상할 때</h2>
+    <p class="sub">핸드폰을 공중에서 8자를 그리듯 몇 번 돌려 주세요. 쇠로 된 클럽, 카트 근처에서는 방향이 틀어질 수 있어요.</p>
+    <button id="btnReset" class="ghost" style="width:100%">샷 기록 모두 지우기</button>
+  </div>
+</section>
+
+<div id="aim" hidden>
+  <video id="cam" playsinline muted autoplay></video>
+  <div class="cross"></div>
+  <div class="aimTop"><div id="aimHead" class="huge">---°</div><div id="aimHint" class="sub">공이 마지막으로 보인 곳에 십자선을 맞추세요</div></div>
+  <div class="aimBot">
+    <button id="aimSave" class="big accent">이 방향 저장</button>
+    <div class="two"><button id="aimMap" class="ghost">지도에서 고르기</button><button id="aimCancel" class="ghost">취소</button></div>
+  </div>
+</div>
+<div id="toast" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

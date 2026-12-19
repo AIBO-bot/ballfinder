@@ -1,0 +1,16 @@
+{
+  "name": "볼파인더",
+  "short_name": "볼파인더",
+  "description": "공이 사라진 방향과 클럽으로 낙하 범위를 예측하고 찾아가는 길을 안내해요.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d3b2a",
+  "theme_color": "#0d3b2a",
+  "lang": "ko",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
