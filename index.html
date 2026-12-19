@@ -23,25 +23,23 @@ header button{background:transparent;color:#fff;min-height:36px;padding:0 8px}
 .pill{font-size:13px;padding:3px 9px;border-radius:99px;background:#ffffff22;white-space:nowrap}
 .pill.ok{background:#2fae6b}.pill.warn{background:#c98a00}.pill.bad{background:#c0392b}
 #map{flex:1;min-height:180px;background:#26332c}
-#sheet{max-height:50dvh;overflow-y:auto;padding:14px 16px;padding-bottom:max(16px,env(safe-area-inset-bottom));border-top:4px solid var(--y)}
-.view[hidden],#aim[hidden]{display:none!important}
-h1{font-size:24px;line-height:1.2;margin:2px 0 6px}
-h2{font-size:17px;margin:14px 0 8px}
+#sheet{overflow-y:auto;padding:14px 16px;padding-bottom:max(16px,env(safe-area-inset-bottom));border-top:4px solid var(--y)}
+body[data-view=find] #sheet{max-height:50dvh}
+body:not([data-view=find]) #map{display:none}
+body:not([data-view=find]) #sheet{flex:1;border-top:0}
+.view{max-width:760px;margin:0 auto}
+.view[hidden]{display:none!important}
+h1{font-size:26px;line-height:1.2;margin:4px 0 8px}
+h2{font-size:17px;margin:18px 0 8px}
 .sub{color:var(--mute);font-size:14px;margin:4px 0 10px}
 .big{width:100%;min-height:54px;font-size:17px;font-weight:800;background:var(--g);color:#fff;margin:6px 0}
 .accent{background:var(--y);color:#10231b}
 .ghost{background:transparent;border:2px solid var(--line)}
+.wide{width:100%;margin-top:14px}
 .link{background:transparent;color:var(--mute);text-decoration:underline;min-height:40px}
 .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .row h2{margin:0}
 .lab{display:block;font-size:14px;font-weight:600;margin:12px 0 6px}
-.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
-.chips button{flex:none;display:flex;flex-direction:column;justify-content:center;line-height:1.15;min-width:58px;padding:6px 10px}
-.chips small{font-size:13px;color:var(--mute)}
-.seg{display:flex;flex-wrap:wrap;gap:6px}
-.seg button{flex:1 1 auto;font-size:15px}
-.chips .on,.seg .on{background:var(--g2);color:#fff}
-.chips .on small{color:#d6eee2}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:6px}
 .find{display:flex;align-items:center;gap:16px}
 #arrow{width:110px;height:110px;flex:none;fill:var(--y);stroke:var(--g);stroke-width:3}
@@ -54,40 +52,29 @@ h2{font-size:17px;margin:14px 0 8px}
 #hist li{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
 #hist li div{flex:1}
 #hist small{display:block;color:var(--mute);font-size:13px}
-table{width:100%;border-collapse:collapse;font-size:15px}
-td{padding:6px 4px;border-bottom:1px solid var(--line)}
-td input{width:84px;font:inherit;font-size:16px;padding:6px 8px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-#aim{position:fixed;inset:0;z-index:2000;background:#000;color:#fff}
-#cam{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.cross{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border:3px solid var(--y);border-radius:50%}
-.cross::before,.cross::after{content:"";position:absolute;background:var(--y)}
-.cross::before{left:50%;top:-30px;bottom:-30px;width:3px;margin-left:-1.5px}
-.cross::after{top:50%;left:-30px;right:-30px;height:3px;margin-top:-1.5px}
-.aimTop,.aimBot{position:absolute;left:0;right:0;padding:16px;text-align:center;background:#000a}
-.aimTop{top:0;padding-top:max(16px,env(safe-area-inset-top))}
-.aimBot{bottom:0;padding-bottom:max(16px,env(safe-area-inset-bottom))}
-.aimTop .sub{color:#ddd}
+.steps{margin:6px 0 10px;padding-left:20px;font-size:15px}
+.steps li{margin:5px 0}
+.filebtn{position:relative;display:flex;align-items:center;justify-content:center;min-height:58px;border-radius:12px;font-size:17px;font-weight:800;cursor:pointer;background:var(--y);color:#10231b;text-align:center;padding:0 10px}
+.filebtn.ghost{background:transparent;color:var(--ink);border:2px solid var(--line);font-weight:600}
+.filebtn input{position:absolute;width:1px;height:1px;opacity:0}
+.filebtn:focus-within{outline:3px solid var(--y);outline-offset:2px}
+#vidCanvas{display:block;max-width:100%;max-height:68dvh;margin:10px auto 0;border-radius:10px;background:#000;touch-action:manipulation}
+#vidSlider{width:100%;margin:10px 0 0;accent-color:var(--y)}
+.prog{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:8px 0}
+.prog i{display:block;height:100%;width:0;background:var(--y)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0 6px}
+.stats div{background:var(--chip);border-radius:12px;padding:10px 12px}
+.stats small{display:block;color:var(--mute);font-size:13px}
+.stats b{font-size:22px;line-height:1.2}
+.num{font:inherit;font-size:16px;padding:8px 10px;width:140px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px;display:flex;align-items:center}
+#vidEl{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;max-width:92vw;background:#10231bee;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s}
 #toast.show{opacity:1}
 .tee{background:#fff;border:4px solid var(--g);border-radius:50%}
 .flag i{position:absolute;left:2px;bottom:0;width:3px;height:38px;background:#fff;box-shadow:0 0 2px #000}
 .flag i::after{content:"";position:absolute;left:3px;top:0;border-left:24px solid var(--y);border-top:9px solid transparent;border-bottom:9px solid transparent}
-body[data-view=video] #map{display:none}
-body[data-view=video] #sheet{max-height:none;flex:1}
-.steps{margin:6px 0 10px;padding-left:20px;font-size:15px}
-.steps li{margin:4px 0}
-.filebtn{display:flex;align-items:center;justify-content:center;min-height:54px;border-radius:12px;font-weight:800;cursor:pointer;background:var(--y);color:#10231b;text-align:center}
-.filebtn.ghost{background:transparent;color:var(--ink);border:2px solid var(--line);font-weight:600}
-.filebtn input{position:absolute;width:1px;height:1px;opacity:0}
-.filebtn:focus-within{outline:3px solid var(--y);outline-offset:2px}
-#vidCanvas{display:block;width:100%;margin-top:12px;border-radius:10px;background:#000;touch-action:manipulation}
-#vidSlider{width:100%;margin:10px 0 0;accent-color:var(--y)}
-.prog{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:8px 0}
-.prog i{display:block;height:100%;width:0;background:var(--y)}
-.res{font-size:17px;font-weight:600;margin:10px 0}
-.num{font:inherit;font-size:16px;padding:8px 10px;width:140px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px;display:flex;align-items:center}
-#vidEl{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
+@media (max-width:420px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (prefers-reduced-motion:reduce){#toast{transition:none}}
 </style>
 </head>
@@ -101,28 +88,47 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px
 <div id="map"></div>
 <section id="sheet">
   <div id="vHome" class="view">
-    <h1>공이 사라지면, 방향부터 찍으세요</h1>
-    <p class="sub">치기 전에 기록을 시작하고, 공이 사라진 쪽으로 핸드폰을 겨누면 떨어졌을 범위를 지도에 그려 드려요.</p>
-    <button id="btnStart" class="big">샷 기록 시작</button>
-    <button id="btnVideo" class="big accent">영상으로 기록 (삼각대)</button>
-    <button id="btnCache" class="ghost" style="width:100%">이 근처 위성 지도 저장 (전파 약한 곳 대비)</button>
+    <h1>스윙을 찍으면, 공이 날아간 길을 그려 드려요</h1>
+    <p class="sub">영상에서 날아가는 공을 따라가고, 작아서 안 보이는 구간은 물리 계산으로 이어 그려요. 떨어진 곳은 지도로 찾아갈 수 있어요.</p>
+    <div class="two">
+      <label class="filebtn" id="recLabel">스윙 찍기<input id="vidRec" type="file" accept="video/*" capture="environment"></label>
+      <label class="filebtn ghost">갤러리에서 고르기<input id="vidPick" type="file" accept="video/*"></label>
+    </div>
+    <h2>잘 찍는 법</h2>
+    <ol class="steps">
+      <li>치는 사람 <b>2~4m 뒤</b>에서, 공과 목표가 일직선이 되게 찍어요. 세로, 가로 모두 돼요.</li>
+      <li>핸드폰은 <b>움직이지 않게</b> 삼각대나 가방 위에 세워 두세요. 흔들리면 공을 놓치기 쉬워요.</li>
+      <li>치기 2초 전부터, 공이 날아간 뒤 3초까지 찍어요. 하늘이 넓게 보이면 좋아요.</li>
+      <li>핸드폰을 세워 둔 상태에서 <b>스윙 찍기</b>를 누르면 그때 위치와 방향을 저장해서, 떨어진 곳을 지도에 찍을 수 있어요.</li>
+    </ol>
     <h2>최근 샷</h2>
     <ul id="hist"></ul>
+    <button id="btnCache" class="ghost wide">이 근처 위성 지도 저장 (전파 약한 곳 대비)</button>
   </div>
 
-  <div id="vShot" class="view" hidden>
-    <div class="row"><h2>샷 정보</h2><button id="btnCancel" class="link">취소</button></div>
-    <label class="lab">클럽 (평소 캐리 거리)</label>
-    <div id="clubs" class="chips"></div>
-    <label class="lab">타구감</label>
-    <div id="contact" class="seg"></div>
-    <label class="lab">휘어짐</label>
-    <div id="curve" class="seg"></div>
-    <label class="lab">떨어진 곳</label>
-    <div id="lie" class="seg"></div>
-    <button id="btnAim" class="big">공이 사라진 방향 겨누기</button>
-    <p id="aimInfo" class="sub">카메라 십자선을 공이 마지막으로 보인 곳에 맞추면 돼요.</p>
-    <button id="btnGo" class="big accent" disabled>찾으러 가기</button>
+  <div id="vVideo" class="view" hidden>
+    <div class="row"><h2 id="vidTitle">공 지정</h2><button id="vidClose" class="link">처음으로</button></div>
+    <canvas id="vidCanvas" width="16" height="9"></canvas>
+    <input id="vidSlider" type="range" min="0" max="0" value="0" aria-label="영상 위치">
+    <p id="vidMsg" class="sub"></p>
+    <div id="vidProg" class="prog" hidden><i id="vidBar"></i></div>
+    <button id="vidRun" class="big accent" disabled>분석 시작</button>
+    <div id="vidResult" hidden>
+      <div id="stats" class="stats"></div>
+      <div class="two">
+        <button id="vidReplay" class="ghost">다시 보기</button>
+        <button id="vidSave" class="ghost">영상 저장·공유</button>
+      </div>
+      <button id="vidGo" class="big accent">공 찾으러 가기 (지도)</button>
+    </div>
+    <details>
+      <summary>카메라 설정</summary>
+      <p class="sub">대부분 그대로 두면 돼요. 결과가 이상하면 핸드폰 기본 카메라의 가로 화각을 넣어 주세요.</p>
+      <label class="lab" for="vidFov">가로 화각 (도)</label><input id="vidFov" class="num" type="number" value="69" step="0.5" inputmode="decimal">
+      <label class="lab" for="vidPitch">카메라 기울기 (도, 비우면 센서값)</label><input id="vidPitch" class="num" type="number" step="0.1" inputmode="decimal">
+      <label class="lab" for="vidFps">초당 프레임 (비우면 자동)</label><input id="vidFps" class="num" type="number" inputmode="numeric">
+    </details>
+    <video id="vidEl" muted playsinline preload="auto"></video>
   </div>
 
   <div id="vFind" class="view" hidden>
@@ -136,64 +142,18 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px
     </div>
     <p class="sub">지도의 노란 깃발을 끌어서 직접 옮길 수도 있어요.</p>
     <button id="btnFound" class="big accent">찾았어요 (지금 내 위치)</button>
-    <div class="two"><button id="btnLost" class="ghost">못 찾았어요</button><button id="btnEdit" class="ghost">샷 정보 수정</button></div>
-    <button id="btnHome" class="link">처음으로</button>
-  </div>
-
-  <div id="vVideo" class="view" hidden>
-    <div class="row"><h2>영상으로 기록</h2><button id="vidClose" class="link">닫기</button></div>
-    <ol class="steps">
-      <li>핸드폰을 삼각대에 <b>가로로</b> 올리고, 치는 사람 2~4m 뒤에서 공과 목표가 일직선이 되게 맞춰요.</li>
-      <li>그 상태로 <b>카메라 방향 저장</b>을 눌러요. 위치, 방향, 기울기를 저장해요.</li>
-      <li><b>영상 찍기</b>로 스윙을 찍어요. 치기 2초 전부터 공이 날아간 뒤 3초까지 찍으면 돼요.</li>
-    </ol>
-    <button id="vidAimBtn" class="big">카메라 방향 저장</button>
-    <p id="vidAimInfo" class="sub">아직 저장 안 됨</p>
-    <div class="two">
-      <label class="filebtn accent">영상 찍기<input id="vidRec" type="file" accept="video/*" capture="environment"></label>
-      <label class="filebtn ghost">갤러리에서 고르기<input id="vidPick" type="file" accept="video/*"></label>
-    </div>
-    <div id="vidWork" hidden>
-      <canvas id="vidCanvas"></canvas>
-      <input id="vidSlider" type="range" min="0" max="0" value="0" aria-label="영상 위치">
-      <p id="vidMsg" class="sub"></p>
-      <div id="vidProg" class="prog" hidden><i id="vidBar"></i></div>
-      <button id="vidRun" class="big accent" disabled>분석 시작</button>
-      <div id="vidResult" hidden>
-        <p id="vidRes" class="res"></p>
-        <button id="vidGo" class="big accent">지도에서 찾으러 가기</button>
-      </div>
-    </div>
-    <details>
-      <summary>카메라 설정</summary>
-      <p class="sub">대부분 그대로 두면 돼요. 결과가 이상하면 핸드폰 기본 카메라의 가로 화각을 넣어 주세요.</p>
-      <label class="lab" for="vidFov">가로 화각 (도)</label><input id="vidFov" class="num" type="number" value="69" step="0.5" inputmode="decimal">
-      <label class="lab" for="vidPitch">카메라 기울기 (도, 비우면 센서값)</label><input id="vidPitch" class="num" type="number" step="0.1" inputmode="decimal">
-      <label class="lab" for="vidFps">초당 프레임 (비우면 자동)</label><input id="vidFps" class="num" type="number" inputmode="numeric">
-    </details>
-    <video id="vidEl" muted playsinline preload="auto"></video>
+    <div class="two"><button id="btnLost" class="ghost">못 찾았어요</button><button id="btnHome" class="ghost">처음으로</button></div>
   </div>
 
   <div id="vSet" class="view" hidden>
     <div class="row"><h2>설정</h2><button id="btnSetClose" class="link">닫기</button></div>
-    <p class="sub">클럽별 평소 캐리 거리(미터)를 맞춰 두면 예측이 정확해져요. 공을 찾을 때마다 실제 거리로 자동 보정도 해요.</p>
-    <table><tbody id="clubTable"></tbody></table>
-    <p id="calInfo" class="sub"></p>
     <h2>나침반이 이상할 때</h2>
     <p class="sub">핸드폰을 공중에서 8자를 그리듯 몇 번 돌려 주세요. 쇠로 된 클럽, 카트 근처에서는 방향이 틀어질 수 있어요.</p>
-    <button id="btnReset" class="ghost" style="width:100%">샷 기록 모두 지우기</button>
+    <h2>기록</h2>
+    <p class="sub">샷 기록은 이 핸드폰 브라우저에만 저장돼요. 영상은 저장하지 않아요.</p>
+    <button id="btnReset" class="ghost wide">샷 기록 모두 지우기</button>
   </div>
 </section>
-
-<div id="aim" hidden>
-  <video id="cam" playsinline muted autoplay></video>
-  <div class="cross"></div>
-  <div class="aimTop"><div id="aimHead" class="huge">---°</div><div id="aimHint" class="sub">공이 마지막으로 보인 곳에 십자선을 맞추세요</div></div>
-  <div class="aimBot">
-    <button id="aimSave" class="big accent">이 방향 저장</button>
-    <div class="two"><button id="aimMap" class="ghost">지도에서 고르기</button><button id="aimCancel" class="ghost">취소</button></div>
-  </div>
-</div>
 <div id="toast" role="status"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
