@@ -68,6 +68,21 @@ h2{font-size:17px;margin:18px 0 8px}
 .stats b{font-size:22px;line-height:1.2}
 .num{font:inherit;font-size:16px;padding:8px 10px;width:140px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px;display:flex;align-items:center}
+#live{position:fixed;inset:0;z-index:2000;background:#000;color:#fff;display:flex;flex-direction:column}
+#live[hidden]{display:none}
+.liveTop{display:flex;align-items:center;gap:10px;padding:8px 12px;padding-top:max(8px,env(safe-area-inset-top));background:#0d3b2a}
+.liveTop p{flex:1;margin:0;font-size:15px;font-weight:600}
+.liveTop button{background:#ffffff22;color:#fff}
+#liveCan{flex:1;min-height:0;width:100%;object-fit:contain;touch-action:manipulation}
+.liveBot{padding:6px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom));background:#0d3b2a}
+.liveBot:has(> :not([hidden])){padding-top:10px}
+.liveBot .stats{margin:0 0 6px}
+.liveBot .stats div{background:#ffffff18}
+.liveBot .stats small{color:#cfe3d8}
+.liveBot .ghost{color:#fff;border-color:#ffffff44}
+#liveCam{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:-1;pointer-events:none}
+#live{isolation:isolate}
+#liveCan{background:#000}
 #vidEl{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:3000;max-width:92vw;background:#10231bee;color:#fff;padding:10px 16px;border-radius:12px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .25s}
 #toast.show{opacity:1}
@@ -90,8 +105,9 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px
   <div id="vHome" class="view">
     <h1>스윙을 찍으면, 공이 날아간 길을 그려 드려요</h1>
     <p class="sub">영상에서 날아가는 공을 따라가고, 작아서 안 보이는 구간은 물리 계산으로 이어 그려요. 떨어진 곳은 지도로 찾아갈 수 있어요.</p>
+    <button id="btnLive" class="big accent">실시간 모드 (카메라 켜기)</button>
     <div class="two">
-      <label class="filebtn" id="recLabel">스윙 찍기<input id="vidRec" type="file" accept="video/*" capture="environment"></label>
+      <label class="filebtn ghost" id="recLabel">스윙 찍기<input id="vidRec" type="file" accept="video/*" capture="environment"></label>
       <label class="filebtn ghost">갤러리에서 고르기<input id="vidPick" type="file" accept="video/*"></label>
     </div>
     <h2>잘 찍는 법</h2>
@@ -99,7 +115,8 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px
       <li>치는 사람 <b>2~4m 뒤</b>에서, 공과 목표가 일직선이 되게 찍어요. 세로, 가로 모두 돼요.</li>
       <li>핸드폰은 <b>움직이지 않게</b> 삼각대나 가방 위에 세워 두세요. 흔들리면 공을 놓치기 쉬워요.</li>
       <li>치기 2초 전부터, 공이 날아간 뒤 3초까지 찍어요. 하늘이 넓게 보이면 좋아요.</li>
-      <li>핸드폰을 세워 둔 상태에서 <b>스윙 찍기</b>를 누르면 그때 위치와 방향을 저장해서, 떨어진 곳을 지도에 찍을 수 있어요.</li>
+      <li><b>실시간 모드</b>는 화면에서 공을 한 번 눌러 두면, 치는 순간부터 궤적을 그리고 공이 떨어지기 전에 낙하 지점을 보여 줘요.</li>
+      <li>이미 찍은 영상은 <b>갤러리에서 고르기</b>로 분석할 수 있어요.</li>
     </ol>
     <h2>최근 샷</h2>
     <ul id="hist"></ul>
@@ -121,13 +138,6 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px
       </div>
       <button id="vidGo" class="big accent">공 찾으러 가기 (지도)</button>
     </div>
-    <details>
-      <summary>카메라 설정</summary>
-      <p class="sub">대부분 그대로 두면 돼요. 결과가 이상하면 핸드폰 기본 카메라의 가로 화각을 넣어 주세요.</p>
-      <label class="lab" for="vidFov">가로 화각 (도)</label><input id="vidFov" class="num" type="number" value="69" step="0.5" inputmode="decimal">
-      <label class="lab" for="vidPitch">카메라 기울기 (도, 비우면 센서값)</label><input id="vidPitch" class="num" type="number" step="0.1" inputmode="decimal">
-      <label class="lab" for="vidFps">초당 프레임 (비우면 자동)</label><input id="vidFps" class="num" type="number" inputmode="numeric">
-    </details>
     <video id="vidEl" muted playsinline preload="auto"></video>
   </div>
 
@@ -147,6 +157,11 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px
 
   <div id="vSet" class="view" hidden>
     <div class="row"><h2>설정</h2><button id="btnSetClose" class="link">닫기</button></div>
+    <h2>카메라 설정</h2>
+    <p class="sub">대부분 그대로 두면 돼요. 결과가 이상하면 핸드폰 기본 카메라의 가로 화각을 넣어 주세요.</p>
+    <label class="lab" for="vidFov">가로 화각 (도)</label><input id="vidFov" class="num" type="number" value="69" step="0.5" inputmode="decimal">
+    <label class="lab" for="vidPitch">카메라 기울기 (도, 비우면 센서값)</label><input id="vidPitch" class="num" type="number" step="0.1" inputmode="decimal">
+    <label class="lab" for="vidFps">초당 프레임 (비우면 자동)</label><input id="vidFps" class="num" type="number" inputmode="numeric">
     <h2>나침반이 이상할 때</h2>
     <p class="sub">핸드폰을 공중에서 8자를 그리듯 몇 번 돌려 주세요. 쇠로 된 클럽, 카트 근처에서는 방향이 틀어질 수 있어요.</p>
     <h2>기록</h2>
@@ -154,6 +169,16 @@ details{margin-top:16px}summary{cursor:pointer;color:var(--mute);min-height:44px
     <button id="btnReset" class="ghost wide">샷 기록 모두 지우기</button>
   </div>
 </section>
+<div id="live" hidden>
+  <div class="liveTop"><p id="liveMsg" role="status">카메라를 켜는 중…</p><button id="liveClose">닫기</button></div>
+  <canvas id="liveCan" width="16" height="9"></canvas>
+  <div class="liveBot">
+    <div id="liveStats" class="stats" hidden></div>
+    <div id="liveBtns" class="two" hidden><button id="liveSave" class="ghost">영상 저장·공유</button><button id="liveGo" class="ghost">공 찾으러 가기</button></div>
+    <button id="liveNext" class="big accent" hidden>다음 샷 준비</button>
+  </div>
+  <video id="liveCam" playsinline muted></video>
+</div>
 <div id="toast" role="status"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>

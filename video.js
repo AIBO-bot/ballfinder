@@ -201,11 +201,12 @@ window.BFVideo = (() => {
     if (full) { const d = 1 + x[6] * t + x[7] * t * t; return [(x[0] + x[1] * t + x[2] * t * t) / d, (x[3] + x[4] * t + x[5] * t * t) / d]; }
     const d = 1 + x[4] * t; return [(x[0] + x[1] * t) / d, (x[2] + x[3] * t) / d];
   }
-  function predictPoint(pts, i) {
+  // Ti: time of the frame to predict, in 1/60 s units (see track)
+  function predictPoint(pts, Ti) {
     let good = pts.filter(p => !p.outlier).slice(-12);
     if (good.length < 2) good = pts.slice(-2);
-    const t0 = good[0].frame, t = good.map(p => (p.frame - t0) / 10), u = good.map(p => p.u), v = good.map(p => p.v);
-    const ti = (i - t0) / 10, n = t.length;
+    const t0 = good[0].T, t = good.map(p => (p.T - t0) / 10), u = good.map(p => p.u), v = good.map(p => p.v);
+    const ti = (Ti - t0) / 10, n = t.length;
     if (n >= 3) {
       const step = Math.hypot(u[n - 1] - u[n - 2], v[n - 1] - v[n - 2]) / Math.max(t[n - 1] - t[n - 2], 1e-6);
       const limit = step * (ti - t[n - 1]) * 1.5 + 5;
@@ -226,7 +227,9 @@ window.BFVideo = (() => {
 
   // ---------------- tracking ----------------
   // getFrame(i) -> Promise<{data, w, h}> whiteness image of frame i
-  async function track({ getFrame, nFrames, startFrame, hint, onProgress }) {
+  // fps: frame rate; frameTime(i): optional real time of frame i in seconds (live camera frames can be dropped)
+  async function track({ getFrame, nFrames, startFrame, hint, onProgress, fps = 60, frameTime = null }) {
+    const T = i => frameTime ? frameTime(i) * 60 : i * 60 / fps;   // time in 1/60 s units, the rate the numbers below were tuned at
     const first = await getFrame(startFrame);
     const sc0 = first.w / 1920;
     const addr = findAddressBall(first, hint, Math.round(80 * Math.max(1, sc0)));
@@ -251,7 +254,7 @@ window.BFVideo = (() => {
     for (let j = gone - 12; j < gone; j++) hist.set(j, await getFrame(j));
     const pts = [];
     let misses = 0;
-    const maxI = Math.min(nFrames - 1, gone + Math.round(3 * (onProgress ? 1 : 1) * 60));
+    const maxI = Math.min(nFrames - 1, gone + Math.round(3 * fps));
     for (let i = gone; i <= maxI; i++) {
       onProgress && onProgress('track', (i - gone) / (maxI - gone));
       const m = await getFrame(i);
@@ -259,14 +262,15 @@ window.BFVideo = (() => {
       hist.delete(i - 13);
       const b4 = hist.get(i - 4), b8 = hist.get(i - 8), b12 = hist.get(i - 12);
       let pu, pv, rad, step = 0;
-      if (!pts.length) { pu = addr.u; pv = addr.v - 60 * sc; rad = 140 * sc; }
-      else if (pts.length === 1) { pu = pts[0].u; pv = pts[0].v - 70 * sc; rad = 110 * sc; }
+      const Ti = T(i);
+      if (!pts.length) { const g = Math.max(1, Ti - T(gone - 1)); pu = addr.u; pv = addr.v - 60 * sc * g; rad = 140 * sc * g; }
+      else if (pts.length === 1) { const g = Math.max(1, Ti - pts[0].T); pu = pts[0].u; pv = pts[0].v - 70 * sc * g; rad = 110 * sc * g; }
       else {
-        [pu, pv] = predictPoint(pts, i);
-        const a = pts[pts.length - 1], b = pts[pts.length - 2], gap = Math.max(1, a.frame - b.frame);
+        [pu, pv] = predictPoint(pts, Ti);
+        const a = pts[pts.length - 1], b = pts[pts.length - 2], gap = Math.max(0.5, a.T - b.T);
         step = Math.hypot(a.u - b.u, a.v - b.v) / gap;
         const frac = pts.length < 4 ? 0.5 : 0.25;
-        rad = 8 * sc + frac * step * (1 + misses) + 5 * misses * sc;
+        rad = 8 * sc + frac * step * Math.max(1, Ti - a.T) + 5 * misses * sc;
       }
       const x0 = Math.max(0, Math.round(pu - rad)), x1 = Math.min(m.w, Math.round(pu + rad));
       const y0 = Math.max(0, Math.round(pv - rad)), y1 = Math.min(m.h, Math.round(pv + rad));
@@ -317,10 +321,10 @@ window.BFVideo = (() => {
       for (let y = Math.max(0, cy - k); y <= Math.min(hh - 1, cy + k); y++) for (let x = Math.max(0, cx - k); x <= Math.min(ww - 1, cx + k); x++) {
         const w = Math.max(0, R[y * ww + x]); s += w; su += w * x; sv += w * y;
       }
-      const pt = { frame: i, u: x0 + su / (s || 1) + 0.5, v: y0 + sv / (s || 1) + 0.5, snr };
+      const pt = { frame: i, T: Ti, u: x0 + su / (s || 1) + 0.5, v: y0 + sv / (s || 1) + 0.5, snr };
       if (pts.length >= 4) {
-        const [qu, qv] = predictPoint(pts, i);
-        if (Math.hypot(pt.u - qu, pt.v - qv) > 8 * sc + 0.3 * step) pt.outlier = true;
+        const [qu, qv] = predictPoint(pts, Ti);
+        if (Math.hypot(pt.u - qu, pt.v - qv) > 8 * sc + 0.3 * step * Math.max(1, Ti - pts[pts.length - 1].T)) pt.outlier = true;
       }
       pts.push(pt);
       misses = 0;
@@ -379,7 +383,7 @@ window.BFVideo = (() => {
     const cam = cameraFromAddress(tr.address, w, h, hfov, pitch);
     const pts = tr.points.filter(p => !p.outlier);
     if (pts.length < 6) throw new Error('shorttrack');
-    const rel = pts.map(p => (p.frame - tr.gone) / fps);
+    const rel = pts.map(p => p.time != null ? p.time : (p.frame - tr.gone) / fps);   // live mode gives real capture times
     const sig = pts.map(p => (0.5 + 2 / p.snr) * sc);
     const tEnd = Math.max(...rel) + 3 / fps;
     const resid = x => {
@@ -427,5 +431,5 @@ window.BFVideo = (() => {
     };
   }
 
-  return { simulate, landing, project, interpAt, makeCamera, cameraFromAddress, track, estimate, findAddressBall, RADIUS };
+  return { simulate, landing, project, interpAt, makeCamera, cameraFromAddress, track, estimate, findAddressBall, discMean, RADIUS };
 })();

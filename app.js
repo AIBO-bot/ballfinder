@@ -404,11 +404,6 @@ vcan.addEventListener('click', e => {
   $('vidRun').disabled = false;
   vidMsg('좋아요. "분석 시작"을 누르세요.');
 });
-function fovForVideo() {
-  const fov = Number($('vidFov').value) || 69;
-  // the setting is for landscape; a portrait video sees the narrow side across its width
-  return V.h > V.w ? 2 * toDeg(Math.atan(Math.tan(toRad(fov / 2)) * 9 / 16)) : fov;
-}
 const VID_ERR = {
   noball: '공을 찾지 못했어요. 공이 티 위에 있는 장면에서 공을 정확히 눌러 주세요.',
   noimpact: '공이 맞는 순간을 찾지 못했어요. 치기 전 장면을 골랐는지 확인해 주세요.',
@@ -419,12 +414,11 @@ $('vidRun').addEventListener('click', async () => {
   if (busy || !V.hint) return;
   busy = true; $('vidRun').disabled = true; $('vidProg').hidden = false;
   const bar = $('vidBar');
-  const pitchTyped = $('vidPitch').value.trim();
-  const pitch = pitchTyped !== '' ? Number(pitchTyped) : (V.aim && V.aim.elev != null ? V.aim.elev : 0);
+  const pitch = V.aim ? pitchFor(V.aim) : (Number($('vidPitch').value) || 0);
   try {
     vidMsg('공이 맞는 순간을 찾는 중…');
     const tr = await BFVideo.track({
-      getFrame, nFrames: V.n, startFrame: V.frame, hint: V.hint,
+      getFrame, nFrames: V.n, startFrame: V.frame, hint: V.hint, fps: V.fps,
       onProgress: (stage, f) => {
         bar.style.width = `${Math.round((stage === 'impact' ? f * 0.3 : 0.3 + f * 0.6) * 100)}%`;
         if (stage === 'track') vidMsg('날아가는 공을 따라가는 중…');
@@ -432,7 +426,7 @@ $('vidRun').addEventListener('click', async () => {
     });
     vidMsg('나머지 비행을 계산하는 중…');
     await new Promise(r => setTimeout(r, 30));
-    const est = BFVideo.estimate(tr, { w: V.w, h: V.h, fps: V.fps, hfov: fovForVideo(), pitch });
+    const est = BFVideo.estimate(tr, { w: V.w, h: V.h, fps: V.fps, hfov: fovFor(V.w, V.h), pitch });
     bar.style.width = '100%';
     V.track = tr; V.est = est; V.cache.clear();
     prepareTracer();
@@ -447,65 +441,113 @@ $('vidRun').addEventListener('click', async () => {
   }
 });
 
-function renderStats() {
-  const est = V.est, L = est.landing, p = est.params;
+function statsHTML(est) {
+  const L = est.landing, p = est.params;
   const items = [
     ['캐리', `${Math.round(L.carry)}m`], ['방향', sideText(L.lateral)], ['볼 스피드', `${Math.round(p.speed * 3.6)}km/h`],
     ['발사각', `${p.elev.toFixed(1)}°`], ['최고 높이', `${Math.round(L.apex)}m`], ['체공 시간', `${L.time.toFixed(1)}초`],
   ];
-  $('stats').innerHTML = items.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join('');
+  return items.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join('');
 }
+function renderStats() { $('stats').innerHTML = statsHTML(V.est); }
 
-// ---------- tracer ----------
-const TR = { proj: null, ts: null, T0: 0, tLand: 0, playing: false, finish: null };
-function prepareTracer() {
-  const est = V.est, tr = V.track;
-  TR.T0 = tr.gone / V.fps - est.params.tau;  // video time of impact (frame i is shown from i/fps)
-  TR.ts = est.path.ts;
-  TR.proj = est.path.ps.map(q => BFVideo.project(est.cam, [q[0], q[1], q[2] + BFVideo.RADIUS]));
-  TR.tLand = TR.ts[TR.ts.length - 1];
+// ---------- tracer drawing (shared by video and live modes) ----------
+// T0: time of impact on the clock the caller uses (seconds); sim time t = clock - T0
+function makeTracer(est, T0) {
+  const ts = est.path.ts;
+  return { est, T0, ts, tLand: ts[ts.length - 1], proj: est.path.ps.map(q => BFVideo.project(est.cam, [q[0], q[1], q[2] + BFVideo.RADIUS])) };
 }
-function drawTracer(t) {
+function drawTracerOn(ctx, can, srcW, T, t) {
   if (t <= 0) return;
-  const k = vcan.width / V.w, lw = Math.max(3, Math.min(vcan.width, vcan.height) * 0.007);
+  const k = can.width / srcW, lw = Math.max(3, Math.min(can.width, can.height) * 0.007);
   const pts = [];
-  for (let i = 0; i < TR.ts.length && TR.ts[i] <= t; i += 2) if (TR.proj[i][2] > 0.3) pts.push(TR.proj[i]);
-  // exact head position
-  let j = TR.ts.findIndex(x => x > t);
+  for (let i = 0; i < T.ts.length && T.ts[i] <= t; i += 2) if (T.proj[i][2] > 0.3) pts.push(T.proj[i]);
+  const j = T.ts.findIndex(x => x > t);
   if (j > 0) {
-    const f = (t - TR.ts[j - 1]) / (TR.ts[j] - TR.ts[j - 1]), a = TR.proj[j - 1], b = TR.proj[j];
+    const f = (t - T.ts[j - 1]) / (T.ts[j] - T.ts[j - 1]), a = T.proj[j - 1], b = T.proj[j];
     if (a[2] > 0.3 && b[2] > 0.3) pts.push([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), 1]);
   }
   if (pts.length < 2) return;
-  const path = () => { vctx.beginPath(); pts.forEach((p, i) => i ? vctx.lineTo(p[0] * k, p[1] * k) : vctx.moveTo(p[0] * k, p[1] * k)); };
-  vctx.save();
-  vctx.lineJoin = 'round'; vctx.lineCap = 'round';
-  vctx.shadowColor = 'rgba(214,255,90,0.95)'; vctx.shadowBlur = lw * 4;
-  vctx.strokeStyle = 'rgba(214,255,90,0.45)'; vctx.lineWidth = lw * 3; path(); vctx.stroke();
-  vctx.shadowBlur = lw * 1.5;
-  vctx.strokeStyle = '#f6ffc8'; vctx.lineWidth = lw; path(); vctx.stroke();
-  vctx.restore();
+  const path = () => { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0] * k, p[1] * k) : ctx.moveTo(p[0] * k, p[1] * k)); };
+  ctx.save();
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ctx.shadowColor = 'rgba(214,255,90,0.95)'; ctx.shadowBlur = lw * 4;
+  ctx.strokeStyle = 'rgba(214,255,90,0.45)'; ctx.lineWidth = lw * 3; path(); ctx.stroke();
+  ctx.shadowBlur = lw * 1.5;
+  ctx.strokeStyle = '#f6ffc8'; ctx.lineWidth = lw; path(); ctx.stroke();
+  ctx.restore();
 }
-function drawCard(t) {
-  const est = V.est, L = est.landing, W = vcan.width, H = vcan.height;
+function drawCardOn(ctx, can, T, t) {
+  const est = T.est, L = est.landing, W = can.width, H = can.height;
   const fs = Math.round(Math.min(W, H) * 0.045), pad = fs * 0.6;
-  const lines = t >= TR.tLand
+  const lines = t >= T.tLand
     ? [[`캐리 ${Math.round(L.carry)}m`, 1.35], [`${sideText(L.lateral)} · 최고 ${Math.round(L.apex)}m`, 0.85]]
     : [[`볼 스피드 ${Math.round(est.params.speed * 3.6)}km/h`, 1], [`발사각 ${est.params.elev.toFixed(1)}°`, 0.85]];
-  vctx.save();
+  ctx.save();
   let w = 0, h = pad;
-  for (const [s, z] of lines) { vctx.font = `800 ${fs * z}px "Noto Sans KR", sans-serif`; w = Math.max(w, vctx.measureText(s).width); h += fs * z * 1.3; }
-  const x = pad, y = pad;
-  vctx.fillStyle = 'rgba(8,40,28,0.72)';
-  vctx.beginPath(); vctx.roundRect(x, y, w + pad * 2, h + pad * 0.4, fs * 0.4); vctx.fill();
-  let yy = y + pad * 0.6;
+  for (const [s, z] of lines) { ctx.font = `800 ${fs * z}px "Noto Sans KR", sans-serif`; w = Math.max(w, ctx.measureText(s).width); h += fs * z * 1.3; }
+  ctx.fillStyle = 'rgba(8,40,28,0.72)';
+  ctx.beginPath(); ctx.roundRect(pad, pad, w + pad * 2, h + pad * 0.4, fs * 0.4); ctx.fill();
+  let yy = pad + pad * 0.6;
   for (const [s, z] of lines) {
-    vctx.font = `800 ${fs * z}px "Noto Sans KR", sans-serif`; vctx.fillStyle = z > 1 ? '#ffd400' : '#ffffff';
-    vctx.textBaseline = 'top'; vctx.fillText(s, x + pad, yy); yy += fs * z * 1.3;
+    ctx.font = `800 ${fs * z}px "Noto Sans KR", sans-serif`; ctx.fillStyle = z > 1 ? '#ffd400' : '#ffffff';
+    ctx.textBaseline = 'top'; ctx.fillText(s, pad * 2, yy); yy += fs * z * 1.3;
   }
-  vctx.font = `600 ${fs * 0.55}px "Noto Sans KR", sans-serif`; vctx.fillStyle = 'rgba(255,255,255,0.8)'; vctx.textBaseline = 'bottom';
-  vctx.fillText('볼파인더', W - pad - vctx.measureText('볼파인더').width, H - pad * 0.6);
-  vctx.restore();
+  ctx.font = `600 ${fs * 0.55}px "Noto Sans KR", sans-serif`; ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.textBaseline = 'bottom';
+  ctx.fillText('볼파인더', W - pad - ctx.measureText('볼파인더').width, H - pad * 0.6);
+  ctx.restore();
+}
+function pickMime() {
+  return ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+}
+function clipFile(blob) {
+  const ext = blob.type.includes('mp4') ? 'mp4' : 'webm', d = new Date();
+  return new File([blob], `ballfinder-${d.getMonth() + 1}${String(d.getDate()).padStart(2, '0')}-${d.getHours()}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}.${ext}`, { type: blob.type });
+}
+const canShareFile = f => !!(navigator.canShare && navigator.canShare({ files: [f] }));
+async function shareClip(file) {
+  try {
+    if (canShareFile(file)) { await navigator.share({ files: [file], title: '볼파인더 샷' }); return; }
+  } catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('영상을 저장했어요');
+}
+// a landing estimate plus where the camera stood -> a shot on the map
+function saveShot(est, aim) {
+  if (!aim) {
+    if (!S.pos) { toast('내 위치를 몰라서 지도에 찍을 수 없어요'); return null; }
+    aim = { heading: S.heading, pos: { lat: S.pos.lat, lng: S.pos.lng, acc: S.pos.acc } };
+    toast('촬영 위치를 몰라서 지금 위치와 핸드폰 방향을 기준으로 찍었어요', 4500);
+  }
+  const H0 = aim.heading != null ? aim.heading : 0;
+  const lat = est.landing.lateral, fwd = est.landing.forward;
+  const phi = Math.atan2(lat, fwd), dist = Math.hypot(lat, fwd);
+  const C = est.spreadCov, q = (a, b) => a * (C[0][0] * a + C[0][1] * b) + b * (C[1][0] * a + C[1][1] * b);
+  const sA = Math.sqrt(Math.max(1, q(Math.sin(phi), Math.cos(phi))));
+  const sC = Math.sqrt(Math.max(1, q(Math.cos(phi), -Math.sin(phi))) + (dist * Math.tan(toRad(COMPASS_ERR))) ** 2);
+  const bearing = norm360(H0 + toDeg(phi));
+  const shot = { id: Date.now().toString(36), t: Date.now(), tee: { lat: aim.pos.lat, lng: aim.pos.lng, acc: aim.pos.acc || 5 },
+    adjA: 0, adjD: 0, video: { bearing, dist, sA, sC, carry: est.landing.carry, lateral: lat } };
+  S.shots.push(shot); save();
+  return shot;
+}
+const pitchFor = aim => {
+  const typed = $('vidPitch').value.trim();
+  return typed !== '' ? Number(typed) : (aim && aim.elev != null ? aim.elev : (S.camElev != null ? S.camElev : 0));
+};
+const fovFor = (w, h) => {
+  const fov = Number($('vidFov').value) || 69;
+  // the setting is for landscape; a portrait picture sees the narrow side across its width
+  return h > w ? 2 * toDeg(Math.atan(Math.tan(toRad(fov / 2)) * Math.min(w, h) / Math.max(w, h))) : fov;
+};
+
+// ---------- video playback with the tracer ----------
+let TR = { playing: false, finish: null };
+function prepareTracer() {
+  TR = { ...makeTracer(V.est, V.track.gone / V.fps - V.est.params.tau), playing: false, finish: null }; // frame i is shown from i/fps
 }
 function stopTracer() { if (TR.playing && TR.finish) TR.finish(); }
 async function playTracer(record = false) {
@@ -516,7 +558,7 @@ async function playTracer(record = false) {
   await seekTime(start);
   let recorder = null, chunks = [], mime = '';
   if (record) {
-    mime = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+    mime = pickMime();
     recorder = new MediaRecorder(vcan.captureStream(30), mime ? { mimeType: mime, videoBitsPerSecond: 8e6 } : {});
     recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
     recorder.start(200);
@@ -542,8 +584,8 @@ async function playTracer(record = false) {
       // stop the video when the ball has landed; the last picture stays
       if (t >= TR.tLand && frozenAt == null) { vid.pause(); frozenAt = vid.currentTime; wall0 = performance.now(); }
       vctx.drawImage(vid, 0, 0, vcan.width, vcan.height);
-      drawTracer(Math.min(t, TR.tLand));
-      if (t > 0) drawCard(t);
+      drawTracerOn(vctx, vcan, V.w, TR, Math.min(t, TR.tLand));
+      if (t > 0) drawCardOn(vctx, vcan, TR, t);
       if (t > TR.tLand + hold) { TR.finish(); return; }
       requestAnimationFrame(frame);
     };
@@ -553,54 +595,312 @@ async function playTracer(record = false) {
 $('vidReplay').addEventListener('click', () => { if (!busy) playTracer(); });
 $('vidSave').addEventListener('click', async () => {
   if (busy || !V.est) return;
-  if (V.clip) {   // second tap: share or save the finished clip
-    const file = V.clip;
-    try {
-      if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: '볼파인더 샷' }); return; }
-    } catch (e) { if (e.name === 'AbortError') return; }
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file); a.download = file.name;
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-    toast('영상을 저장했어요');
-    return;
-  }
+  if (V.clip) { shareClip(V.clip); return; }
   if (!window.MediaRecorder || !vcan.captureStream) { toast('이 브라우저에서는 영상 저장을 못 해요'); return; }
   busy = true; $('vidSave').disabled = true; $('vidSave').textContent = '영상 만드는 중…';
   try {
-    const blob = await playTracer(true);
-    const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
-    const d = new Date();
-    V.clip = new File([blob], `ballfinder-${d.getMonth() + 1}${String(d.getDate()).padStart(2, '0')}-${d.getHours()}${String(d.getMinutes()).padStart(2, '0')}.${ext}`, { type: blob.type });
-    $('vidSave').textContent = navigator.canShare && navigator.canShare({ files: [V.clip] }) ? '만든 영상 공유하기' : '만든 영상 저장하기';
+    V.clip = clipFile(await playTracer(true));
+    $('vidSave').textContent = canShareFile(V.clip) ? '만든 영상 공유하기' : '만든 영상 저장하기';
     toast('영상이 준비됐어요. 버튼을 한 번 더 누르세요.', 3500);
   } catch (e) {
     toast('영상을 만들지 못했어요');
     $('vidSave').textContent = '영상 저장·공유';
   } finally { busy = false; $('vidSave').disabled = false; }
 });
-
 $('vidGo').addEventListener('click', () => {
-  const est = V.est; if (!est) return;
-  let aim = V.aim;
-  if (!aim) {
-    if (!S.pos) { toast('내 위치를 몰라서 지도에 찍을 수 없어요'); return; }
-    aim = { heading: S.heading, pos: { lat: S.pos.lat, lng: S.pos.lng, acc: S.pos.acc } };
-    toast('갤러리 영상이라 지금 위치와 핸드폰 방향을 기준으로 찍었어요', 4500);
-  }
-  const H0 = aim.heading != null ? aim.heading : 0;
-  const lat = est.landing.lateral, fwd = est.landing.forward;
-  const phi = Math.atan2(lat, fwd), dist = Math.hypot(lat, fwd);
-  const C = est.spreadCov, q = (a, b) => a * (C[0][0] * a + C[0][1] * b) + b * (C[1][0] * a + C[1][1] * b);
-  const sA = Math.sqrt(Math.max(1, q(Math.sin(phi), Math.cos(phi))));
-  const sC = Math.sqrt(Math.max(1, q(Math.cos(phi), -Math.sin(phi))) + (dist * Math.tan(toRad(COMPASS_ERR))) ** 2);
-  const bearing = norm360(H0 + toDeg(phi));
-  const shot = { id: Date.now().toString(36), t: Date.now(), tee: { lat: aim.pos.lat, lng: aim.pos.lng, acc: aim.pos.acc || 5 },
-    adjA: 0, adjD: 0, video: { bearing, dist, sA, sC, carry: est.landing.carry, lateral: lat } };
-  S.shots.push(shot); save();
-  S.cur = shot; show('find');
+  if (!V.est) return;
+  const shot = saveShot(V.est, V.aim);
+  if (shot) { S.cur = shot; show('find'); }
 });
 $('vidClose').addEventListener('click', () => show('home'));
+
+// ---------- live mode: watch the ball through the camera ----------
+// States: aim (tap the ball) -> armed (waiting for impact) -> post (collecting flight frames)
+//         -> analyzing -> result (tracer runs in step with the real ball)
+const LIVE_PRE = 24, LIVE_POST_S = 1.1, LIVE_MEM = 130e6;
+const LV = {
+  state: 'off', stream: null, fake: null, cam: $('liveCam'), can: $('liveCan'), ctx: null, W: 0, H: 0,
+  crop: null, pctx: null, frames: [], free: [], ball: null, base: 0, thr: 0, goneN: 0, postLeft: 0, postN: 0,
+  times: [], aim: null, tracer: null, est: null, rec: null, recChunks: [], recMime: '', recT0: 0, recStopAt: 0, clip: null,
+  worker: null, lostAt: 0,
+};
+LV.ctx = LV.can.getContext('2d');
+const procCan = document.createElement('canvas');
+function liveMsg(t) { $('liveMsg').textContent = t; }
+function liveFps() {
+  const d = []; for (let k = 1; k < LV.times.length; k++) d.push(LV.times[k] - LV.times[k - 1]);
+  if (d.length < 5) return 30;
+  d.sort((a, b) => a - b);
+  const f = 1000 / d[d.length >> 1];
+  return [24, 25, 30, 48, 50, 60, 90, 120, 240].reduce((a, b) => Math.abs(b - f) < Math.abs(a - f) ? b : a);
+}
+function liveUI() {
+  const res = LV.state === 'result';
+  $('liveStats').hidden = !res; $('liveBtns').hidden = !res; $('liveNext').hidden = !res;
+}
+async function openLive() {
+  askOri();
+  $('live').hidden = false;
+  LV.state = 'starting'; liveUI(); liveMsg('카메라를 켜는 중…');
+  const qs = new URLSearchParams(location.search);
+  const fakeUrl = qs.get('fakecam'), fakeStep = Number(qs.get('fakestep'));   // testing on a PC with a recorded video
+  if (fakeUrl && fakeStep > 0) {
+    // feeds the file frame by frame at an exact rate, with a simulated camera clock
+    window._LV = LV;
+    LV.cam.src = fakeUrl;
+    await new Promise(r => LV.cam.addEventListener('loadeddata', r, { once: true }));
+    LV.times = []; LV.W = 0;
+    setLiveState('aim');
+    const clock0 = performance.now();
+    (async () => {
+      for (let k = 0; LV.state !== 'off'; k++) {
+        const tv = ((k + 0.25) / fakeStep) % LV.cam.duration;   // inside a frame, not on its boundary
+        await new Promise(r => { LV.cam.addEventListener('seeked', r, { once: true }); LV.cam.currentTime = tv; });
+        const sim = clock0 + k * 1000 / fakeStep;
+        liveFrame(sim, { captureTime: sim }, true);
+        await new Promise(r => setTimeout(r, 0));
+      }
+    })();
+    return;
+  }
+  try {
+    if (fakeUrl) {
+      const fv = document.createElement('video');
+      fv.src = fakeUrl; fv.muted = true; fv.loop = true; fv.playsInline = true;
+      await fv.play();
+      LV.fake = fv; LV.stream = fv.captureStream();
+      window._LV = LV;
+    } else {
+      LV.stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } } });
+    }
+  } catch {
+    liveMsg('카메라를 쓸 수 없어요. 브라우저의 카메라 권한을 허용해 주세요.');
+    return;
+  }
+  LV.cam.srcObject = LV.stream;
+  await LV.cam.play().catch(() => {});
+  if (!LV.cam.videoWidth) await new Promise(r => LV.cam.addEventListener('loadedmetadata', r, { once: true }));
+  if (navigator.wakeLock) navigator.wakeLock.request('screen').then(w => { LV.wake = w; }).catch(() => {});
+  LV.times = [];
+  setLiveState('aim');
+  LV.cam.requestVideoFrameCallback(liveFrame);
+}
+function closeLive() {
+  LV.state = 'off';
+  stopRec(false);
+  if (LV.stream) LV.stream.getTracks().forEach(t => t.stop());
+  if (LV.fake) { LV.fake.pause(); LV.fake.removeAttribute('src'); LV.fake.load(); LV.fake = null; }
+  LV.stream = null; LV.cam.srcObject = null;
+  if (LV.wake) { LV.wake.release().catch(() => {}); LV.wake = null; }
+  recycleFrames(); LV.free = [];
+  $('live').hidden = true;
+  renderHist();
+}
+function setLiveState(st, msg) {
+  LV.state = st; liveUI();
+  const m = {
+    aim: '삼각대에 세우고, 화면에서 티 위의 공을 눌러 주세요.',
+    armed: '준비됐어요. 치면 바로 따라가요. (다른 공을 지정하려면 화면을 다시 누르세요)',
+    post: '공을 따라가는 중…',
+    analyzing: '떨어질 곳을 계산하는 중…',
+  }[st];
+  if (msg || m) liveMsg(msg || m);
+}
+function recycleFrames() { for (const f of LV.frames) LV.free.push(f.data); LV.frames = []; }
+function cropFor(u, v) {
+  // only the part of the picture the ball can cross in its first second: keeps each frame cheap
+  const W = LV.W, H = LV.H, L = Math.max(W, H), half = 0.2 * L;
+  const x0 = Math.max(0, Math.round(u - half)), x1 = Math.min(W, Math.round(u + half));
+  const y0 = Math.max(0, Math.round(v - 0.6 * L)), y1 = Math.min(H, Math.round(v + 0.04 * L));
+  return { x0, y0, w: x1 - x0, h: y1 - y0 };
+}
+function grab(t) {
+  const c = LV.crop, n = c.w * c.h;
+  LV.pctx.drawImage(LV.cam, c.x0, c.y0, c.w, c.h, 0, 0, c.w, c.h);
+  const px = LV.pctx.getImageData(0, 0, c.w, c.h).data;
+  let data = LV.free.pop();
+  if (!data || data.length !== n) data = new Uint8Array(n);
+  for (let k = 0, j = 0; k < n; k++, j += 4) { const r = px[j], g = px[j + 1], b = px[j + 2]; data[k] = r < g ? (r < b ? r : b) : (g < b ? g : b); }
+  // the same picture twice (a repeated camera frame) would look like a ball that stopped: drop it
+  let sig = 0; for (let k = 0; k < n; k += 509) sig = (sig * 31 + data[k]) | 0;
+  const prev = LV.frames[LV.frames.length - 1];
+  if (prev && prev.sig === sig) { LV.free.push(data); return null; }
+  const f = { data, w: c.w, h: c.h, t, sig };
+  LV.frames.push(f);
+  return f;
+}
+function liveArm(u, v) {
+  LV.crop = cropFor(u, v);
+  procCan.width = LV.crop.w; procCan.height = LV.crop.h;
+  LV.pctx = procCan.getContext('2d', { willReadFrequently: true });
+  recycleFrames(); LV.free = [];
+  const f = grab(performance.now());
+  if (!f) return false;
+  const hint = [u - LV.crop.x0, v - LV.crop.y0];
+  const ball = BFVideo.findAddressBall(f, hint, Math.round(80 * Math.max(1, LV.W / 1920)));
+  recycleFrames();
+  if (!ball) { LV.ball = null; setLiveState('aim', '공을 찾지 못했어요. 티 위의 공을 정확히 눌러 주세요.'); return false; }
+  LV.ball = ball; LV.hint = [u, v];
+  LV.base = BFVideo.discMean(f, ball.u, ball.v, Math.max(1, ball.r * 0.6));
+  LV.thr = ball.bg + 0.45 * (LV.base - ball.bg);
+  LV.goneN = 0;
+  const fps = liveFps();
+  LV.postN = Math.max(20, Math.min(Math.round(LIVE_POST_S * fps), Math.floor(LIVE_MEM / (LV.crop.w * LV.crop.h)) - LIVE_PRE));
+  LV.aim = S.pos ? { heading: S.heading, elev: S.camElev, pos: { lat: S.pos.lat, lng: S.pos.lng, acc: S.pos.acc } } : null;
+  LV.tracer = null; LV.est = null; LV.clip = null;
+  $('liveSave').textContent = '영상 저장·공유';
+  startRec();
+  setLiveState('armed');
+  return true;
+}
+LV.can.addEventListener('click', e => {
+  if (!['aim', 'armed'].includes(LV.state) || !LV.W) return;
+  const r = LV.can.getBoundingClientRect(), sc = Math.min(r.width / LV.W, r.height / LV.H);
+  const u = (e.clientX - r.left - (r.width - LV.W * sc) / 2) / sc, v = (e.clientY - r.top - (r.height - LV.H * sc) / 2) / sc;
+  if (u < 0 || v < 0 || u > LV.W || v > LV.H) return;
+  liveArm(u, v);
+});
+function liveFrame(now, md, stepped) {
+  if (LV.state === 'off') return;
+  if (!stepped) LV.cam.requestVideoFrameCallback(liveFrame);
+  const t = md.captureTime || md.expectedDisplayTime || now;
+  LV.times.push(t); if (LV.times.length > 40) LV.times.shift();
+  if (LV.cam.videoWidth !== LV.W || LV.cam.videoHeight !== LV.H) {   // first frame or phone rotated
+    LV.W = LV.cam.videoWidth; LV.H = LV.cam.videoHeight;
+    LV.can.width = LV.W; LV.can.height = LV.H;
+    if (LV.state !== 'starting' && LV.state !== 'aim') setLiveState('aim', '화면 방향이 바뀌었어요. 공을 다시 눌러 주세요.');
+  }
+  const ctx = LV.ctx;
+  ctx.drawImage(LV.cam, 0, 0, LV.W, LV.H);
+  if (LV.state === 'armed' || LV.state === 'post') {
+    const f = grab(t);
+    if (!f) { /* repeated frame */ }
+    else if (LV.state === 'armed') {
+      while (LV.frames.length > LIVE_PRE) LV.free.push(LV.frames.shift().data);
+      const gone = BFVideo.discMean(f, LV.ball.u, LV.ball.v, Math.max(1, LV.ball.r * 0.6)) < LV.thr;
+      LV.goneN = gone ? LV.goneN + 1 : 0;
+      if (LV.goneN >= 3) { LV.postLeft = LV.postN; setLiveState('post'); }
+      else if (now - LV.recT0 > 8000) startRec();   // restart while waiting, so the clip starts shortly before the swing
+    } else if (--LV.postLeft <= 0) analyzeLive();
+  }
+  if ((LV.state === 'armed' || LV.state === 'aim') && LV.ball && LV.crop) {
+    ctx.save(); ctx.strokeStyle = LV.state === 'armed' ? '#ffd400' : '#ffffff88'; ctx.lineWidth = Math.max(2, LV.W / 500);
+    ctx.beginPath(); ctx.arc(LV.ball.u + LV.crop.x0, LV.ball.v + LV.crop.y0, Math.max(14, LV.ball.r * 3), 0, 2 * Math.PI); ctx.stroke(); ctx.restore();
+  }
+  if (LV.tracer) {
+    const tt = (t - LV.tracer.T0) / 1000;
+    drawTracerOn(ctx, LV.can, LV.W, LV.tracer, Math.min(tt, LV.tracer.tLand));
+    if (tt > 0) drawCardOn(ctx, LV.can, LV.tracer, tt);
+    if (LV.rec && LV.recStopAt && now > LV.recStopAt) stopRec(true);
+  }
+}
+const LIVE_ERR = {
+  noball: '공을 놓쳤어요. 티 위의 공을 다시 눌러 주세요.',
+  shorttrack: '날아가는 공을 충분히 따라가지 못했어요. 핸드폰을 고정하고, 하늘이 보이게 세워 주세요.',
+};
+async function analyzeLive() {
+  setLiveState('analyzing');
+  const frames = LV.frames, crop = LV.crop, ball = LV.ball;
+  LV.frames = [];
+  if (window._LV) LV.debugFrames = frames.map(f => ({ ...f, data: f.data.slice() }));
+  const dts = []; for (let k = 1; k < frames.length; k++) dts.push(frames[k].t - frames[k - 1].t);
+  dts.sort((a, b) => a - b);
+  const fpsTyped = Number($('vidFps').value);
+  const fps = fpsTyped > 0 ? fpsTyped : [24, 25, 30, 48, 50, 60, 90, 120, 240].reduce((a, b) => Math.abs(b - 1000 / dts[dts.length >> 1]) < Math.abs(a - 1000 / dts[dts.length >> 1]) ? b : a);
+  let tr;
+  try {
+    tr = await BFVideo.track({ getFrame: async i => frames[i], nFrames: frames.length, startFrame: 0, hint: [ball.u, ball.v],
+      fps, frameTime: i => (frames[i].t - frames[0].t) / 1000 });
+  } catch (err) {
+    for (const f of frames) LV.free.push(f.data);
+    if (LV.state !== 'analyzing') return;
+    if (err.message === 'noimpact' || err.message === 'tooearly') { LV.goneN = 0; setLiveState('armed', '공이 가려졌던 것 같아요. 계속 기다려요.'); return; }
+    setLiveState('aim', LIVE_ERR[err.message] || `분석 중 문제가 생겼어요 (${err.message})`);
+    stopRec(false);
+    return;
+  }
+  LV.lastTrack = { tr, frames: frames.map(f => f.t), fps };
+  const impactT = frames[tr.gone].t;
+  // back to full-picture coordinates
+  // back to full-picture coordinates, with the real capture time of each point (frames can be dropped)
+  const sh = p => ({ ...p, u: p.u + crop.x0, v: p.v + crop.y0 });
+  const trFull = { gone: tr.gone, address: sh(tr.address),
+    points: tr.points.map(p => ({ ...sh(p), time: (frames[p.frame].t - impactT) / 1000 })) };
+  for (const f of frames) LV.free.push(f.data);
+  const opts = { w: LV.W, h: LV.H, fps, hfov: fovFor(LV.W, LV.H), pitch: pitchFor(LV.aim) };
+  let est;
+  try { est = await runEstimate(trFull, opts); }
+  catch (err) {
+    if (LV.state !== 'analyzing') return;
+    setLiveState('aim', LIVE_ERR[err.message] || `분석 중 문제가 생겼어요 (${err.message})`); stopRec(false); return;
+  }
+  if (LV.state !== 'analyzing') return;
+  LV.est = est;
+  LV.tracer = makeTracer(est, impactT - est.params.tau * 1000);
+  LV.tracer.T0 = impactT - est.params.tau * 1000;   // milliseconds on the camera clock
+  LV.recStopAt = LV.tracer.T0 + (LV.tracer.tLand + 2.5) * 1000;
+  $('liveStats').innerHTML = statsHTML(est);
+  setLiveState('result', `캐리 ${Math.round(est.landing.carry)}m · ${sideText(est.landing.lateral)} · 공을 ${est.trackTime.toFixed(2)}초 따라갔어요`);
+}
+function runEstimate(tr, opts) {
+  if (!window.Worker) return Promise.resolve().then(() => BFVideo.estimate(tr, opts));
+  if (!LV.worker) LV.worker = new Worker('worker.js');
+  return new Promise((res, rej) => {
+    LV.worker.onmessage = e => e.data.ok ? res(e.data.est) : rej(new Error(e.data.err));
+    LV.worker.onerror = e => { e.preventDefault(); LV.worker = null; res(BFVideo.estimate(tr, opts)); };
+    LV.worker.postMessage({ tr, opts });
+  });
+}
+function startRec() {
+  stopRec(false);
+  if (!window.MediaRecorder || !LV.can.captureStream) return;
+  LV.recMime = pickMime();
+  try {
+    LV.rec = new MediaRecorder(LV.can.captureStream(30), LV.recMime ? { mimeType: LV.recMime, videoBitsPerSecond: 8e6 } : {});
+  } catch { LV.rec = null; return; }
+  LV.recChunks = [];
+  LV.rec.ondataavailable = e => e.data.size && LV.recChunks.push(e.data);
+  LV.rec.start(500);
+  LV.recT0 = performance.now(); LV.recStopAt = 0;
+}
+function stopRec(keep) {
+  const rec = LV.rec; if (!rec) return;
+  LV.rec = null; LV.recStopAt = 0;
+  const chunks = LV.recChunks, mime = LV.recMime;
+  rec.onstop = () => {
+    if (!keep) return;
+    LV.clip = clipFile(new Blob(chunks, { type: (mime || 'video/webm').split(';')[0] }));
+    $('liveSave').textContent = canShareFile(LV.clip) ? '영상 공유하기' : '영상 저장하기';
+  };
+  if (rec.state !== 'inactive') rec.stop();
+}
+$('liveSave').addEventListener('click', () => {
+  if (LV.clip) shareClip(LV.clip);
+  else toast(LV.rec ? '공이 떨어질 때까지 녹화하고 있어요. 잠시 뒤 다시 눌러 주세요.' : '이 브라우저에서는 영상 저장을 못 해요');
+});
+$('liveGo').addEventListener('click', () => {
+  if (!LV.est) return;
+  const shot = saveShot(LV.est, LV.aim);
+  if (!shot) return;
+  closeLive();
+  S.cur = shot; show('find');
+});
+$('liveNext').addEventListener('click', () => {
+  LV.tracer = null; LV.est = null;
+  stopRec(false);
+  // the next ball usually sits in the same spot: try it first
+  if (!(LV.hint && liveArm(LV.hint[0], LV.hint[1]))) setLiveState('aim');
+});
+$('liveClose').addEventListener('click', closeLive);
+$('btnLive').addEventListener('click', openLive);
+
+// camera settings are kept between visits
+for (const id of ['vidFov', 'vidPitch', 'vidFps']) {
+  const v = store.get('bf.' + id, null);
+  if (v != null) $(id).value = v;
+  $(id).addEventListener('change', () => store.set('bf.' + id, $(id).value));
+}
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
