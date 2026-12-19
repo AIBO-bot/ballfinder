@@ -1,6 +1,6 @@
 // Keeps the app and visited satellite tiles available when the signal on the course is weak.
-const APP = 'bf-app-v1', TILES = 'bf-tiles';
-const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
+const APP = 'bf-app-v2', TILES = 'bf-tiles';
+const SHELL = ['./', 'index.html', 'app.js', 'video.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js'];
 

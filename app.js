@@ -74,7 +74,7 @@ function save() {
 // ---------- prediction ----------
 // Learns from shots that were found: per-club distance ratio and an overall left/right bias.
 function calib(clubId) {
-  const done = S.shots.filter(s => s.found && s.raw);
+  const done = S.shots.filter(s => s.found && s.raw && !s.video);
   const r = done.filter(s => s.club === clubId).map(s => distBrg(s.tee, s.found).d / s.raw.dist);
   let ratio = 1;
   if (r.length) {
@@ -91,6 +91,11 @@ function calib(clubId) {
 }
 
 function predict(s) {
+  if (s.video) {
+    const v = s.video;
+    const dist = Math.max(5, v.dist + (s.adjD || 0)), angle = norm360(v.bearing + (s.adjA || 0));
+    return { rawDist: v.dist, rawAngle: v.bearing, dist, angle, sA: v.sA, sC: v.sC, center: offset(s.tee, angle, dist) };
+  }
   const club = S.clubs.find(c => c.id === s.club) || S.clubs[0];
   const ct = CONTACT.find(x => x.id === s.contact) || CONTACT[0];
   const cv = CURVE.find(x => x.id === s.curve) || CURVE[2];
@@ -212,6 +217,8 @@ if (demo.length === 2 && demo.every(Number.isFinite)) {
 let sx = 0, sy = 0, oriQueued = false;
 function onOri(e, abs) {
   let h;
+  if (e.beta != null && e.gamma != null) // elevation of the back camera's view line
+    S.camElev = toDeg(Math.asin(Math.max(-1, Math.min(1, -Math.cos(toRad(e.beta)) * Math.cos(toRad(e.gamma))))));
   if (e.webkitCompassHeading != null) { h = e.webkitCompassHeading; S.hMode = 'flat'; } // iPhone
   else {
     if (!abs || e.alpha == null) return;
@@ -247,7 +254,9 @@ function askOri() {
 let wake = null;
 function show(v) {
   S.view = v;
-  for (const [id, name] of [['vHome', 'home'], ['vShot', 'shot'], ['vFind', 'find'], ['vSet', 'set']]) $(id).hidden = name !== v;
+  for (const [id, name] of [['vHome', 'home'], ['vShot', 'shot'], ['vFind', 'find'], ['vSet', 'set'], ['vVideo', 'video']]) $(id).hidden = name !== v;
+  document.body.dataset.view = v;
+  $('btnEdit').hidden = !!(S.cur && S.cur.video);
   $('sheet').scrollTop = 0;
   if (v === 'home') { S.cur = null; renderHist(); }
   if (v === 'shot') renderShot();
@@ -256,6 +265,7 @@ function show(v) {
     updateFind();
     if (navigator.wakeLock) navigator.wakeLock.request('screen').then(w => { wake = w; }).catch(() => {});
   } else if (wake) { wake.release().catch(() => {}); wake = null; }
+  map.invalidateSize(); // the map is hidden on the video screen
   draw(v === 'find' || v === 'shot');
 }
 function refresh() { const p = draw(false); if (S.view === 'shot') shotInfo(p); if (S.view === 'find') updateFind(); }
@@ -446,6 +456,186 @@ $('btnCache').addEventListener('click', async () => {
   btn.disabled = false; btn.textContent = '이 근처 위성 지도 저장 (전파 약한 곳 대비)';
   toast(fail ? `${total - fail}/${total}장 저장했어요` : `반경 ${R}m 지도 ${total}장을 저장했어요`, 4000);
 });
+
+// ---------- video: track the ball in a down-the-line video ----------
+const V = { aim: null, w: 0, h: 0, fps: 0, n: 0, frame: 0, hint: null, cache: new Map(), est: null, track: null };
+const vid = $('vidEl'), vcan = $('vidCanvas'), vctx = vcan.getContext('2d');
+const work = document.createElement('canvas');
+let wctx = null, busy = false;
+
+function vidMsg(t) { $('vidMsg').textContent = t; }
+function seekFrame(i) {
+  return new Promise(res => {
+    const t = Math.min(vid.duration - 0.001, (i + 0.5) / V.fps);
+    if (Math.abs(vid.currentTime - t) < 1e-4) return res();
+    const done = () => { vid.removeEventListener('seeked', done); res(); };
+    vid.addEventListener('seeked', done);
+    vid.currentTime = t;
+  });
+}
+async function getFrame(i) {
+  if (V.cache.has(i)) return V.cache.get(i);
+  await seekFrame(i);
+  wctx.drawImage(vid, 0, 0, V.w, V.h);
+  const px = wctx.getImageData(0, 0, V.w, V.h).data, n = V.w * V.h, data = new Uint8Array(n);
+  for (let k = 0, j = 0; k < n; k++, j += 4) { const r = px[j], g = px[j + 1], b = px[j + 2]; data[k] = r < g ? (r < b ? r : b) : (g < b ? g : b); }
+  const m = { data, w: V.w, h: V.h };
+  V.cache.set(i, m);
+  if (V.cache.size > 4) V.cache.delete(V.cache.keys().next().value);
+  return m;
+}
+async function detectFps() {
+  const typed = Number($('vidFps').value);
+  if (typed > 0) return typed;
+  if (!vid.requestVideoFrameCallback) return 30;
+  const times = [];
+  await new Promise(res => {
+    const stop = setTimeout(res, 2500);
+    const cb = (now, md) => { times.push(md.mediaTime); if (times.length < 20) vid.requestVideoFrameCallback(cb); else { clearTimeout(stop); res(); } };
+    vid.requestVideoFrameCallback(cb);
+    vid.currentTime = 0;
+    vid.play().catch(() => { clearTimeout(stop); res(); });
+  });
+  vid.pause();
+  let d = Infinity;
+  for (let k = 1; k < times.length; k++) { const x = times[k] - times[k - 1]; if (x > 0.002 && x < d) d = x; }
+  if (!isFinite(d)) return 30;
+  const f = 1 / d, std = [24, 25, 30, 48, 50, 60, 90, 120, 240];
+  return std.reduce((a, b) => Math.abs(b - f) < Math.abs(a - f) ? b : a);
+}
+function drawPreview(overlay) {
+  const cw = vcan.width, ch = vcan.height;
+  vctx.drawImage(vid, 0, 0, cw, ch);
+  const k = cw / V.w;
+  if (V.hint) {
+    vctx.strokeStyle = '#ffd400'; vctx.lineWidth = 2;
+    vctx.beginPath(); vctx.arc(V.hint[0] * k, V.hint[1] * k, 12, 0, 2 * Math.PI); vctx.stroke();
+  }
+  if (overlay) overlay(k);
+}
+async function showFrame(i) {
+  V.frame = i;
+  await seekFrame(i);
+  drawPreview();
+}
+async function loadVideo(file) {
+  if (!file) return;
+  V.cache.clear(); V.hint = null; V.est = null; V.track = null;
+  $('vidWork').hidden = false; $('vidResult').hidden = true; $('vidRun').disabled = true;
+  vidMsg('영상을 여는 중…');
+  if (vid.src) URL.revokeObjectURL(vid.src);
+  vid.src = URL.createObjectURL(file);
+  try {
+    await new Promise((res, rej) => { vid.onloadeddata = res; vid.onerror = () => rej(new Error('decode')); });
+  } catch { vidMsg('이 영상을 열 수 없어요. 핸드폰 기본 카메라로 찍은 영상을 써 주세요.'); return; }
+  V.w = vid.videoWidth; V.h = vid.videoHeight;
+  work.width = V.w; work.height = V.h;
+  wctx = work.getContext('2d', { willReadFrequently: true });
+  vcan.width = Math.min(960, V.w); vcan.height = Math.round(vcan.width * V.h / V.w);
+  V.fps = await detectFps();
+  V.n = Math.max(1, Math.floor(vid.duration * V.fps));
+  $('vidSlider').max = V.n - 1; $('vidSlider').value = 0;
+  await showFrame(0);
+  vidMsg(`${V.w}×${V.h}, 초당 ${V.fps}프레임 · 공이 티 위에 있는 장면(치기 전)으로 옮긴 뒤 화면에서 공을 눌러 주세요.`);
+}
+$('vidRec').addEventListener('change', e => loadVideo(e.target.files[0]));
+$('vidPick').addEventListener('change', e => loadVideo(e.target.files[0]));
+$('vidSlider').addEventListener('input', e => { if (!busy) showFrame(Number(e.target.value)); });
+vcan.addEventListener('click', e => {
+  if (busy || !V.w) return;
+  const r = vcan.getBoundingClientRect();
+  V.hint = [(e.clientX - r.left) / r.width * V.w, (e.clientY - r.top) / r.height * V.h];
+  drawPreview();
+  $('vidRun').disabled = false;
+  vidMsg('좋아요. "분석 시작"을 누르세요.');
+});
+$('vidAimBtn').addEventListener('click', () => {
+  askOri();
+  if (!S.pos) { toast('위치를 아직 못 잡았어요. 잠시 뒤 다시 눌러 주세요.'); return; }
+  V.aim = { heading: S.heading, elev: S.camElev, pos: { lat: S.pos.lat, lng: S.pos.lng, acc: S.pos.acc } };
+  const parts = [`위치 ±${Math.round(S.pos.acc)}m`];
+  parts.push(S.heading == null ? '방향 없음(지도에서 북쪽 기준)' : `방향 ${Math.round(S.heading)}° ${dirName(S.heading)}`);
+  parts.push(S.camElev == null ? '기울기 없음' : `기울기 ${S.camElev.toFixed(1)}°`);
+  $('vidAimInfo').textContent = '저장됨 · ' + parts.join(' · ');
+  if (S.heading != null && S.hMode !== 'cam') toast('핸드폰을 세워서 카메라가 목표를 보게 한 상태로 저장해 주세요', 4000);
+});
+function fovForVideo() {
+  const fov = Number($('vidFov').value) || 69;
+  // the setting is for landscape; a portrait video sees the narrow side across its width
+  return V.h > V.w ? 2 * toDeg(Math.atan(Math.tan(toRad(fov / 2)) * 9 / 16)) : fov;
+}
+const VID_ERR = {
+  noball: '공을 찾지 못했어요. 공이 티 위에 있는 장면에서 공을 정확히 눌러 주세요.',
+  noimpact: '공이 맞는 순간을 찾지 못했어요. 치기 전 장면을 골랐는지 확인해 주세요.',
+  tooearly: '치기 직전 장면을 골랐어요. 0.5초 이상 앞 장면으로 옮겨 주세요.',
+  shorttrack: '날아가는 공을 충분히 따라가지 못했어요. 삼각대로 고정하고, 하늘이 보이게 찍어 주세요.',
+};
+$('vidRun').addEventListener('click', async () => {
+  if (busy || !V.hint) return;
+  busy = true; $('vidRun').disabled = true; $('vidProg').hidden = false; $('vidResult').hidden = true;
+  const bar = $('vidBar');
+  const pitchTyped = $('vidPitch').value.trim();
+  const pitch = pitchTyped !== '' ? Number(pitchTyped) : (V.aim && V.aim.elev != null ? V.aim.elev : 0);
+  try {
+    vidMsg('공이 맞는 순간을 찾는 중…');
+    const tr = await BFVideo.track({
+      getFrame, nFrames: V.n, startFrame: V.frame, hint: V.hint,
+      onProgress: (stage, f) => {
+        bar.style.width = `${Math.round((stage === 'impact' ? f * 0.3 : 0.3 + f * 0.6) * 100)}%`;
+        if (stage === 'track') vidMsg('날아가는 공을 따라가는 중…');
+      },
+    });
+    vidMsg('낙하 지점을 계산하는 중…');
+    await new Promise(r => setTimeout(r, 30));
+    const est = BFVideo.estimate(tr, { w: V.w, h: V.h, fps: V.fps, hfov: fovForVideo(), pitch });
+    bar.style.width = '100%';
+    V.track = tr; V.est = est;
+    showVideoResult();
+  } catch (err) {
+    vidMsg(VID_ERR[err.message] || `분석 중 문제가 생겼어요 (${err.message})`);
+  } finally {
+    busy = false; $('vidRun').disabled = false; $('vidProg').hidden = true;
+  }
+});
+async function showVideoResult() {
+  const tr = V.track, est = V.est, pts = tr.points.filter(p => !p.outlier);
+  const last = pts[pts.length - 1];
+  await seekFrame(last.frame);
+  const proj = est.path.ps.map(q => BFVideo.project(est.cam, [q[0], q[1], q[2] + BFVideo.RADIUS]));
+  const tLast = (last.frame - tr.gone) / V.fps + est.params.tau;
+  const k0 = est.path.ts.findIndex(t => t >= tLast);
+  drawPreview(k => {
+    vctx.lineWidth = 3; vctx.strokeStyle = '#ffd400'; vctx.setLineDash([]);
+    vctx.beginPath(); pts.forEach((p, i) => i ? vctx.lineTo(p.u * k, p.v * k) : vctx.moveTo(p.u * k, p.v * k)); vctx.stroke();
+    vctx.strokeStyle = '#7fe6ff'; vctx.setLineDash([8, 7]);
+    vctx.beginPath(); proj.slice(Math.max(0, k0)).forEach((q, i) => q[2] > 0 && (i ? vctx.lineTo(q[0] * k, q[1] * k) : vctx.moveTo(q[0] * k, q[1] * k))); vctx.stroke();
+    vctx.setLineDash([]);
+  });
+  const L = est.landing;
+  const side = L.lateral >= 1 ? `오른쪽 ${Math.round(L.lateral)}m` : L.lateral <= -1 ? `왼쪽 ${Math.round(-L.lateral)}m` : '가운데';
+  $('vidRes').textContent = `예상 캐리 ${Math.round(L.carry)}m · ${side} · 공을 ${est.trackTime.toFixed(2)}초 따라갔어요`;
+  vidMsg(`노란 선은 실제로 따라간 구간, 하늘색 점선은 예측한 구간이에요. 볼 스피드 약 ${Math.round(est.params.speed * 3.6)}km/h, 발사각 ${est.params.elev.toFixed(1)}°.`);
+  $('vidResult').hidden = false;
+}
+$('vidGo').addEventListener('click', () => {
+  const est = V.est; if (!est) return;
+  const tee = (V.aim && V.aim.pos) || S.pos;
+  if (!tee) { toast('내 위치를 몰라서 지도에 찍을 수 없어요'); return; }
+  const H0 = V.aim && V.aim.heading != null ? V.aim.heading : 0;
+  const lat = est.landing.lateral, fwd = est.landing.forward;
+  const phi = Math.atan2(lat, fwd), dist = Math.hypot(lat, fwd);
+  const C = est.spreadCov, q = (a, b) => a * (C[0][0] * a + C[0][1] * b) + b * (C[1][0] * a + C[1][1] * b);
+  const sA = Math.sqrt(Math.max(1, q(Math.sin(phi), Math.cos(phi))));
+  const sC = Math.sqrt(Math.max(1, q(Math.cos(phi), -Math.sin(phi))) + (dist * Math.tan(toRad(COMPASS_ERR))) ** 2);
+  const bearing = norm360(H0 + toDeg(phi));
+  const shot = { id: Date.now().toString(36), t: Date.now(), tee: { lat: tee.lat, lng: tee.lng, acc: tee.acc || 5 },
+    club: '영상', contact: 'good', curve: 'straight', lie: 'unknown', bearing, adjA: 0, adjD: 0,
+    video: { bearing, dist, sA, sC, carry: est.landing.carry, lateral: lat } };
+  S.shots.push(shot); save();
+  S.cur = shot; show('find');
+});
+$('btnVideo').addEventListener('click', () => { askOri(); show('video'); });
+$('vidClose').addEventListener('click', () => show('home'));
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
