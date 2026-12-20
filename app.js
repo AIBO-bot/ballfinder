@@ -689,6 +689,7 @@ async function openLive() {
 function closeLive() {
   LV.state = 'off';
   stopRec(false);
+  if (LV.recStream) { LV.recStream.getTracks().forEach(t => t.stop()); LV.recStream = null; }
   if (LV.stream) LV.stream.getTracks().forEach(t => t.stop());
   if (LV.fake) { LV.fake.pause(); LV.fake.removeAttribute('src'); LV.fake.load(); LV.fake = null; }
   LV.stream = null; LV.cam.srcObject = null;
@@ -764,7 +765,8 @@ LV.can.addEventListener('click', e => {
 function liveFrame(now, md, stepped) {
   if (LV.state === 'off') return;
   if (!stepped) LV.cam.requestVideoFrameCallback(liveFrame);
-  const t = md.captureTime || md.expectedDisplayTime || now;
+  // camera capture time when it is on the page clock; some phones report another clock
+  const t = md.captureTime > 0 && Math.abs(md.captureTime - now) < 1000 ? md.captureTime : (md.expectedDisplayTime || now);
   LV.times.push(t); if (LV.times.length > 40) LV.times.shift();
   if (LV.cam.videoWidth !== LV.W || LV.cam.videoHeight !== LV.H) {   // first frame or phone rotated
     LV.W = LV.cam.videoWidth; LV.H = LV.cam.videoHeight;
@@ -792,7 +794,7 @@ function liveFrame(now, md, stepped) {
     const tt = (t - LV.tracer.T0) / 1000;
     drawTracerOn(ctx, LV.can, LV.W, LV.tracer, Math.min(tt, LV.tracer.tLand));
     if (tt > 0) drawCardOn(ctx, LV.can, LV.tracer, tt);
-    if (LV.rec && LV.recStopAt && now > LV.recStopAt) stopRec(true);
+    if (LV.rec && LV.recStopAt && t > LV.recStopAt) stopRec(true);
   }
 }
 const LIVE_ERR = {
@@ -852,32 +854,56 @@ function runEstimate(tr, opts) {
     LV.worker.postMessage({ tr, opts });
   });
 }
+// One canvas stream for the whole session (a new one per recording leaks camera-sized buffers on phones).
+// Formats are tried in order; one that fails is skipped from then on.
+const REC_TYPES = ['video/mp4;codecs=avc1.42E01E', 'video/mp4', 'video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm', ''];
+const recBad = new Set();
 function startRec() {
   stopRec(false);
-  if (!window.MediaRecorder || !LV.can.captureStream) return;
-  LV.recMime = pickMime();
-  try {
-    LV.rec = new MediaRecorder(LV.can.captureStream(30), LV.recMime ? { mimeType: LV.recMime, videoBitsPerSecond: 8e6 } : {});
-  } catch { LV.rec = null; return; }
-  LV.recChunks = [];
-  LV.rec.ondataavailable = e => e.data.size && LV.recChunks.push(e.data);
-  LV.rec.start(500);
-  LV.recT0 = performance.now(); LV.recStopAt = 0;
+  LV.recErr = null;
+  if (!window.MediaRecorder) { LV.recErr = '이 브라우저는 녹화 기능이 없어요'; return; }
+  if (!LV.can.captureStream) { LV.recErr = '화면을 녹화할 수 없어요'; return; }
+  if (!LV.recStream || LV.recStream.getVideoTracks().every(t => t.readyState === 'ended')) LV.recStream = LV.can.captureStream(30);
+  for (const type of REC_TYPES) {
+    if (recBad.has(type) || (type && !MediaRecorder.isTypeSupported(type))) continue;
+    let rec;
+    try {
+      rec = new MediaRecorder(LV.recStream, type ? { mimeType: type, videoBitsPerSecond: 6e6 } : { videoBitsPerSecond: 6e6 });
+      const chunks = [];
+      rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+      rec.onerror = e => {
+        recBad.add(type);
+        LV.recErr = `녹화 오류 (${(e.error && e.error.name) || type || '기본 형식'})`;
+        if (LV.rec === rec) { LV.rec = null; if (LV.state === 'armed') startRec(); }
+      };
+      rec.start(500);
+      LV.rec = rec; LV.recChunks = chunks; LV.recMime = rec.mimeType || type;
+      LV.recT0 = performance.now(); LV.recStopAt = 0;
+      return;
+    } catch (e) {
+      recBad.add(type);
+      LV.recErr = `녹화를 시작하지 못했어요 (${e.name})`;
+    }
+  }
 }
 function stopRec(keep) {
   const rec = LV.rec; if (!rec) return;
   LV.rec = null; LV.recStopAt = 0;
   const chunks = LV.recChunks, mime = LV.recMime;
+  if (keep) LV.recFinishing = true;
   rec.onstop = () => {
     if (!keep) return;
+    LV.recFinishing = false;
+    if (!chunks.length) { LV.recErr = '녹화된 영상이 비어 있어요'; return; }
     LV.clip = clipFile(new Blob(chunks, { type: (mime || 'video/webm').split(';')[0] }));
     $('liveSave').textContent = canShareFile(LV.clip) ? '영상 공유하기' : '영상 저장하기';
   };
-  if (rec.state !== 'inactive') rec.stop();
+  try { if (rec.state !== 'inactive') rec.stop(); else rec.onstop(); } catch { rec.onstop(); }
 }
 $('liveSave').addEventListener('click', () => {
-  if (LV.clip) shareClip(LV.clip);
-  else toast(LV.rec ? '공이 떨어질 때까지 녹화하고 있어요. 잠시 뒤 다시 눌러 주세요.' : '이 브라우저에서는 영상 저장을 못 해요');
+  if (LV.clip) { shareClip(LV.clip); return; }
+  if (LV.rec || LV.recFinishing) toast('공이 떨어질 때까지 녹화하고 있어요. 잠시 뒤 다시 눌러 주세요.');
+  else toast(`영상을 저장할 수 없어요: ${LV.recErr || '녹화가 시작되지 않았어요'}`, 5000);
 });
 $('liveGo').addEventListener('click', () => {
   if (!LV.est) return;
